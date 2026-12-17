@@ -1,3 +1,4 @@
+
 import hashlib
 import hmac
 import os
@@ -25,29 +26,48 @@ def hash_password(password: str, salt: bytes = None) -> str:
 def verify_password(password: str, stored: str) -> bool:
     try:
         salt_hex, _ = stored.split("$")
-        return hmac.compare_digest(hash_password(password, bytes.fromhex(salt_hex)), stored)
+        return hmac.compare_digest(
+            hash_password(password, bytes.fromhex(salt_hex)),
+            stored,
+        )
     except Exception:
         return False
 
 
 def create_token(user: User) -> str:
-    payload = {"sub": str(user.id), "role": user.role,
-               "exp": datetime.now(timezone.utc) + timedelta(minutes=settings.JWT_EXPIRE_MINUTES)}
+    payload = {
+        "sub": str(user.id),
+        "role": user.role,
+        "exp": datetime.now(timezone.utc)
+        + timedelta(minutes=settings.JWT_EXPIRE_MINUTES),
+    }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm="HS256")
 
 
-def current_user(creds: HTTPAuthorizationCredentials = Depends(_bearer), db: Session = Depends(get_db)) -> User:
+def current_user(
+    creds: HTTPAuthorizationCredentials = Depends(_bearer),
+    db: Session = Depends(get_db),
+) -> User:
     if not creds:
         raise HTTPException(401, "Not authenticated")
+
     try:
-        data = jwt.decode(creds.credentials, settings.JWT_SECRET, algorithms=["HS256"])
+        data = jwt.decode(
+            creds.credentials,
+            settings.JWT_SECRET,
+            algorithms=["HS256"],
+        )
     except jwt.PyJWTError:
         raise HTTPException(401, "Invalid or expired token")
+
     user = db.get(User, int(data["sub"]))
+
     if not user:
         raise HTTPException(401, "User no longer exists")
+
     if not user.is_active:
         raise HTTPException(401, "This account has been deactivated")
+
     return user
 
 
