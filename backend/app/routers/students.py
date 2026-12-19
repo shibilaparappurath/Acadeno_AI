@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import doc_text, services
-from ..ai import assistant, jobmatch_ai, recommender
+from ..ai import assistant, jobmatch_ai, lean_assistant, recommender
 from ..ai.llm import feature_llm, llm
 from ..db import get_db
 from ..deps import get_predictor
@@ -92,6 +92,16 @@ def lean_profile(db, st, user):
     return out
 
 
+def _lean_profile_or_none(db, student_id, user):
+    """Profile for students on the common schema (CSV imports); None for students with the full record."""
+    st = db.get(Student, student_id)
+    if st is None:
+        return None
+    if st.status == "new":
+        raise HTTPException(409, NOT_ASSESSED)
+    return lean_profile(db, st, user) if uses_lean(st) else None
+
+
 @router.get("/students/{student_id}/profile")
 def profile(student_id: str, role: Optional[str] = None, db: Session = Depends(get_db),
             predictor=Depends(get_predictor), user: User = Depends(current_user)):
@@ -122,6 +132,13 @@ def latest_recommendations(student_id: str, db: Session = Depends(get_db), user:
 def generate_recommendations(student_id: str, body: RoleIn, db: Session = Depends(get_db),
                              predictor=Depends(get_predictor), user: User = Depends(current_user)):
     ensure_access(db, user, student_id)
+    lean = _lean_profile_or_none(db, student_id, user)
+    if lean is not None:
+        out = lean_assistant.plan(lean)
+        out["target_role"] = None
+        log = RecommendationLog(student_id=student_id, source=out["source"], payload=out)
+        db.add(log); db.commit()
+        return {**out, "created_at": log.created_at.isoformat(timespec="minutes")}
     prof = _profile(db, predictor, student_id, body.target_role)
     out = recommender.generate(prof, feature_llm["recommendations"])
     out["target_role"] = prof["target_role"]
@@ -150,11 +167,15 @@ def what_if(student_id: str, body: WhatIfIn, db: Session = Depends(get_db), pred
 def ask_assistant(student_id: str, body: ChatIn, db: Session = Depends(get_db), predictor=Depends(get_predictor),
                   user: User = Depends(current_user)):
     ensure_access(db, user, student_id)
-    prof = _profile(db, predictor, student_id, body.target_role)
+    lean = _lean_profile_or_none(db, student_id, user)
+    prof = lean if lean is not None else _profile(db, predictor, student_id, body.target_role)
     hist = db.scalars(select(ChatMessage).where(ChatMessage.student_id == student_id)
                       .order_by(ChatMessage.id.desc()).limit(8)).all()[::-1]
     history = [{"role": m.role, "content": m.content} for m in hist]
-    out = assistant.answer(body.message, prof, history, feature_llm["assistant"])
+    if lean is not None:
+        out = lean_assistant.answer(body.message, prof, history, feature_llm["assistant"])
+    else:
+        out = assistant.answer(body.message, prof, history, feature_llm["assistant"])
     db.add_all([ChatMessage(student_id=student_id, role="user", content=body.message),
                 ChatMessage(student_id=student_id, role="assistant", content=out["answer"])])
     db.commit()
