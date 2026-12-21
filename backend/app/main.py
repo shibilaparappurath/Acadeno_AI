@@ -1,4 +1,3 @@
-
 import logging
 from contextlib import asynccontextmanager
 
@@ -21,6 +20,7 @@ from .routers import (
     admin,
     analytics,
     auth,
+    cohort_followups,
     data_entry,
     email,
     imports,
@@ -86,6 +86,7 @@ app.include_router(imports.router)
 app.include_router(reports.router)
 app.include_router(analytics.router)
 app.include_router(management.router)
+app.include_router(cohort_followups.router)
 app.include_router(mentor_followups.router)
 app.include_router(student_mgmt.router)
 app.include_router(integrations.router)

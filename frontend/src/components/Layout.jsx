@@ -23,7 +23,7 @@ const ADMIN_NAV = [
   ["/settings", "Settings", "Settings"],
 ];
 const MENTOR_NAV = [
-  ["/", "LayoutDashboard", "My Dashboard", true], ["/students", "GraduationCap", "My Students"], ANALYTICS,
+  ["/", "LayoutDashboard", "My Dashboard", true], ["/students", "GraduationCap", "My Students"], ["/cohorts", "Layers", "My Cohorts"], ANALYTICS,
   ["/follow-ups", "CalendarCheck", "Follow-Ups"],
   ["/settings", "Settings", "Settings"],
 ];

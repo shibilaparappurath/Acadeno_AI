@@ -1,21 +1,23 @@
 import hmac
+import logging
 from datetime import date, datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import audit, invitations
+from .. import audit, emailer, invitations, password_reset
 from ..config import settings
-from ..db import get_db
+from ..db import SessionLocal, get_db
 from ..models import Student, User, UserActivity
 from ..ratelimit import activation_limiter, lockout, login_limiter
 from ..security import create_token, current_user, hash_password, verify_password
 from ..validators import check_password, clean_email
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+log = logging.getLogger("auth")
 
 
 class LoginIn(BaseModel):
@@ -180,6 +182,91 @@ def change_password(body: ChangePasswordIn, db: Session = Depends(get_db), user:
     user.must_change_password = False
     db.commit()
     return {"message": "Password changed.", "user": _user_out(user)}
+
+
+# ----------------------------------------------------------------------------- forgot / reset password
+class ForgotIn(BaseModel):
+    email: str = Field(max_length=160)
+
+
+class ResetIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    password: str = Field(min_length=8, max_length=128)
+
+
+def _deliver_mail():
+    """Runs after the response, so the answer takes the same time whether or not the e-mail address has an account."""
+    try:
+        with SessionLocal() as s:
+            emailer.deliver_pending(s)
+    except Exception:  # noqa: BLE001 - a mail problem must never break the page
+        log.exception("Password reset e-mail delivery failed.")
+
+
+def _mask(email: str) -> str:
+    name, _, domain = email.partition("@")
+    return (name[:1] + "***@" + domain) if domain else email
+
+
+@router.post("/forgot-password")
+def forgot_password(body: ForgotIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Always answers the same way, so nobody can find out which e-mail addresses have an account."""
+    ip = _ip(request)
+    if not password_reset.reset_limiter.allow(ip):
+        raise HTTPException(429, "Too many attempts. Please wait a few minutes and try again.")
+    user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+    if password_reset.can_reset(user):
+        try:
+            token = password_reset.create(db, user)
+            db.commit()
+            if token:
+                audit.log(db, user, "password_reset_requested", "user", user.id, None, ip)
+                background.add_task(_deliver_mail)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            log.exception("Could not create a password reset link.")
+    return {"message": f"If an account exists for this e-mail, a reset link has been sent. It is valid for {password_reset.RESET_TTL_MINUTES} minutes."}
+
+
+def _reset_row(db: Session, token: str):
+    row = password_reset.find(db, token)
+    if row is None:
+        raise HTTPException(404, "This reset link is not valid.")
+    state = password_reset.state_of(row)
+    if state != "pending":
+        raise HTTPException(410, {"used": "This link has already been used. Request a new one if you still need to reset your password.",
+                                  "expired": "This link has expired. Request a new one.",
+                                  "revoked": "This link was replaced by a newer one. Use the latest e-mail you received."}[state])
+    user = db.get(User, row.user_id)
+    if not password_reset.can_reset(user):
+        raise HTTPException(410, "This account cannot be reset here. Please contact your program office.")
+    return row, user
+
+
+@router.get("/reset-password/{token}")
+def verify_reset(token: str, request: Request, db: Session = Depends(get_db)):
+    if not password_reset.reset_limiter.allow(_ip(request)):
+        raise HTTPException(429, "Too many attempts. Please wait and try again.")
+    row, user = _reset_row(db, token)
+    return {"name": user.full_name, "email": _mask(user.email), "expires_at": row.expires_at.isoformat()}
+
+
+@router.post("/reset-password")
+def reset_password(body: ResetIn, request: Request, db: Session = Depends(get_db)):
+    ip = _ip(request)
+    if not password_reset.reset_limiter.allow(ip):
+        raise HTTPException(429, "Too many attempts. Please wait and try again.")
+    row, user = _reset_row(db, body.token)
+    check_password(body.password, user.email)
+    if verify_password(body.password, user.password_hash):
+        raise HTTPException(422, "Choose a new password that differs from your current one.")
+    user.password_hash = hash_password(body.password)
+    user.must_change_password = False
+    password_reset.consume(db, row)
+    db.commit()
+    lockout.success(user.email.lower())      # a locked-out person can sign in again right away
+    audit.log(db, user, "password_reset_completed", "user", user.id, None, ip)
+    return {"message": "Your password has been changed. You can now sign in."}
 
 
 @router.get("/public-config")

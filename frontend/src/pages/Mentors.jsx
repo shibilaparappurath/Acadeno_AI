@@ -5,7 +5,7 @@ import { useAuth } from "../auth";
 import { Async, PageHead } from "../components/ent";
 import { Panel, useFetch } from "../components/ui";
 import { useState } from "react";
-import { Confirm } from "../components/Modal";
+import { Confirm, Modal } from "../components/Modal";
 
 const emptyForm = { name: "", email: "", employee_id: "", department: "", courses: [], cohort_ids: [] };
 const pick = (cur, v) => (cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v]);
@@ -115,20 +115,71 @@ export function Mentors() {
   );
 }
 
+const when = (iso) => (iso ? iso.replace("T", " ") : "");
+
+/** One follow-up message to every student of a batch. Each student sees it under their mentor messages. */
+function BatchFollowUp({ cohort, onClose, onSent }) {
+  const info = useFetch(`/cohorts/${cohort.id}/follow-ups`);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const n = info.data?.recipients_now ?? 0;
+
+  const send = async () => {
+    setBusy(true); setErr("");
+    try {
+      const r = await api.post(`/cohorts/${cohort.id}/follow-ups`, { message: text.trim() });
+      onSent(`Follow-up sent to ${r.recipients} student${r.recipients === 1 ? "" : "s"} in ${cohort.name}.`);
+    } catch (e) { setErr(e.message); setBusy(false); }
+  };
+
+  return (
+    <Modal title={`Follow-up for ${cohort.name}`} onClose={onClose} wide>
+      <div className="stack">
+        {info.error ? <div className="state error" role="alert">{info.error}</div> : !info.data ? <p role="status">Loading…</p> : (
+          <>
+            <p className="muted">This message goes to <strong>{n} student{n === 1 ? "" : "s"}</strong> in this batch. Each student sees it under their mentor messages.</p>
+            <label className="field"><span>Your follow-up</span>
+              <textarea rows={5} maxLength={1500} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: Please submit your project report by Friday and bring your questions to Monday's session." />
+              <small className="muted">{text.length} / 1500</small></label>
+            {err && <div className="state error" role="alert">{err}</div>}
+            <div className="row-end"><button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+              <button className="btn primary" onClick={send} disabled={busy || !text.trim() || n === 0}><Icon name="Send" size={15} /> {busy ? "Sending…" : `Send to ${n} student${n === 1 ? "" : "s"}`}</button></div>
+            {info.data.items.length > 0 && (
+              <>
+                <h4>Sent before</h4>
+                <ul className="fu-list">{info.data.items.map((f) => (
+                  <li key={f.id}><div className="fu-main"><p>{f.message}</p><small className="muted">{when(f.created_at)} · sent to {f.recipients} student{f.recipients === 1 ? "" : "s"}</small></div></li>
+                ))}</ul>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Mentor: the cohorts they teach, with a way to send one follow-up to a whole batch. */
 export function Cohorts() {
   const list = useFetch("/cohorts");
+  const [target, setTarget] = useState(null);
+  const [notice, setNotice] = useState("");
   return (
     <>
-      <PageHead title="My Cohorts" sub="Cohorts that include students on your courses." />
+      <PageHead title="My Cohorts" sub="Cohorts that include students on your courses. Send a follow-up to a whole batch at once." />
+      {notice && <div className="state ok" role="status">{notice}</div>}
       <Async state={list} empty={(d) => d.length === 0}>
         {(rows) => (
-          <Panel title="Cohorts"><div className="table-wrap"><table><thead><tr><th>Cohort</th><th>Students</th><th>Courses</th><th>Status</th></tr></thead><tbody>
+          <Panel title="Cohorts"><div className="table-wrap"><table><thead><tr><th>Cohort</th><th>Students</th><th>Courses</th><th>Status</th><th></th></tr></thead><tbody>
             {rows.map((c) => (
               <tr key={c.id}><td><strong>{c.name}</strong></td><td>{c.students}</td><td>{(c.courses ?? []).join(", ") || "–"}</td>
-                <td><span className={`chip ${c.status === "active" ? "st-ok" : ""}`}>{c.status[0].toUpperCase() + c.status.slice(1)}</span></td></tr>
+                <td><span className={`chip ${c.status === "active" ? "st-ok" : ""}`}>{c.status[0].toUpperCase() + c.status.slice(1)}</span></td>
+                <td><button className="btn small" onClick={() => { setNotice(""); setTarget(c); }}><Icon name="Send" size={14} /> Send follow-up</button></td></tr>
             ))}</tbody></table></div></Panel>
         )}
       </Async>
+      {target && <BatchFollowUp cohort={target} onClose={() => setTarget(null)} onSent={(m) => { setNotice(m); setTarget(null); }} />}
     </>
   );
 }

@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from .access_rules import LABELS, LIFECYCLES, PENDING_ACCOUNT, lifecycle_of  # noqa: F401  (pure rules live in access_rules)
 from .models import (CohortMentor, Cohort, MentorCourse, Notification, AssessmentResult, ChatMessage, EmailOutbox, Intervention, Invitation, JobMatchLog, MentorAssessment, MentorAssignment,
-                     MentorNote, Prediction, StudentFeedback, RecommendationLog, Student, StudentSkill, User, UserActivity, WeeklyMetric, MentorFollowUp)
+                     MentorNote, Prediction, StudentFeedback, RecommendationLog, Student, StudentSkill, User, UserActivity, WeeklyMetric, MentorFollowUp,
+                     PasswordReset, CohortFollowUp)
 
 
 
@@ -111,6 +112,7 @@ def delete_student_permanently(db: Session, st: Student) -> dict:
         removed[model.__tablename__] = res.rowcount or 0
     for u in db.scalars(select(User).where(User.student_id == st.student_id, User.role == "student")).all():
         db.execute(delete(Invitation).where(Invitation.user_id == u.id))
+        db.execute(delete(PasswordReset).where(PasswordReset.user_id == u.id))
         db.execute(delete(UserActivity).where(UserActivity.user_id == u.id))
         db.delete(u)
         removed["users"] = removed.get("users", 0) + 1
@@ -130,6 +132,7 @@ def delete_staff_user(db: Session, u: User, actor_id: Optional[int] = None) -> i
     db.execute(delete(MentorCourse).where(MentorCourse.mentor_id == u.id))
     db.execute(delete(Notification).where(Notification.user_id == u.id))
     db.execute(delete(Invitation).where(Invitation.user_id == u.id))
+    db.execute(delete(PasswordReset).where(PasswordReset.user_id == u.id))
     db.execute(delete(UserActivity).where(UserActivity.user_id == u.id))
     db.execute(delete(EmailOutbox).where(EmailOutbox.to_email == u.email))
     for other in db.scalars(select(User).where(User.created_by == u.id)).all():
@@ -147,5 +150,6 @@ def delete_cohort(db: Session, c: Cohort) -> int:
         n += 1
     db.flush()
     db.execute(delete(CohortMentor).where(CohortMentor.cohort_id == c.id))
+    db.execute(delete(CohortFollowUp).where(CohortFollowUp.cohort_id == c.id))
     db.delete(c)
     return n

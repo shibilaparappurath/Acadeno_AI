@@ -401,3 +401,27 @@ class WeeklyMetric(Base):
     logins: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     activity_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     source: Mapped[str] = mapped_column(String(24), default="MANUAL")
+
+
+class PasswordReset(Base):
+    """Single-use 'forgot password' link. Only the SHA-256 hash of the token is stored."""
+    __tablename__ = "password_resets"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | used | revoked
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class CohortFollowUp(Base):
+    """A follow-up message a mentor sent to every student of one cohort (batch). Each student also gets it as a normal mentor message."""
+    __tablename__ = "cohort_followups"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    cohort_id: Mapped[int] = mapped_column(ForeignKey("cohorts.id", ondelete="CASCADE"), index=True)
+    mentor_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)   # no FK: history survives a removed mentor
+    mentor_name: Mapped[str] = mapped_column(String(120), default="")
+    message: Mapped[str] = mapped_column(Text)
+    recipients: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

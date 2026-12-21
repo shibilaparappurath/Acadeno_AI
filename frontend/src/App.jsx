@@ -3,6 +3,8 @@ import { useAuth } from "./auth";
 import Layout from "./components/Layout";
 import { FilterProvider } from "./filters";
 import Activate from "./pages/Activate";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import Account, { ForcePassword } from "./pages/Account";
 import { Academic, Engagement, Placement, Skills } from "./pages/Analytics";
 import Dashboard from "./pages/Dashboard";
@@ -30,13 +32,17 @@ export default function App() {
   const { user } = useAuth();
   // An activation link must open the activation page even when someone is already signed in (for example the demo student
   // or the admin in the same browser); otherwise the old session's dashboard is shown and the link is never used.
-  if (useLocation().pathname === "/privacy") return <PrivacyPage />;        // public: readable before and after sign-in
-  if (useLocation().pathname === "/activate") return <Routes><Route path="/activate" element={<Activate />} /></Routes>;
+  const { pathname } = useLocation();
+  if (pathname === "/privacy") return <PrivacyPage />;        // public: readable before and after sign-in
+  if (pathname === "/activate") return <Routes><Route path="/activate" element={<Activate />} /></Routes>;
+  // the reset link must also work in a browser where someone else is already signed in
+  if (pathname === "/reset-password") return <Routes><Route path="/reset-password" element={<ResetPassword />} /></Routes>;
   if (!user) {
     return (
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/activate" element={<Activate />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     );

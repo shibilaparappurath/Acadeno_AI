@@ -92,6 +92,7 @@ export default function Login() {
         <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
         {error && <div className="state error" role="alert">{error}</div>}
         <button className="btn primary" disabled={busy}>{busy ? "Signing in…" : "Sign In"}</button>
+        <small><a className="link" href="/forgot-password">Forgot password?</a></small>
         <small>New here? Open the activation link from your invitation e-mail to choose your password.</small>
         <small><a className="link" href="/privacy">Privacy notice</a></small>
         {demo?.enabled && (
